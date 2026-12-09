@@ -44,6 +44,7 @@ import {
   isPatientAcamado,
   isPatientDomiciliado,
   isPatientWoman,
+  isPatientWomanInAgeRange,
   getPatientLastVisitAt
 } from '../lib/dateUtils';
 import { isAdminRole, isGestorRole } from '../lib/roleUtils';
@@ -51,11 +52,15 @@ import { isAdminRole, isGestorRole } from '../lib/roleUtils';
 type MonthlyVisitScope =
   | 'todas'
   | 'mulheres'
+  | 'mulheres_25_64'
+  | 'mulheres_14_74'
   | 'bolsa_familia'
   | 'loas'
   | 'diabeticos'
   | 'hipertensos'
-  | 'idosos';
+  | 'idosos'
+  | 'acamados'
+  | 'domiciliados';
 
 export function Reports({ user, initialCategory = 'Geral' }: { user: any; initialCategory?: string }) {
   const [patients, setPatients] = useState<any[]>([]);
@@ -370,6 +375,14 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
     return visits.filter(v => isPatientWoman(v.patients || {}));
   }, [visits]);
 
+  const female25To64Visits = useMemo(() => {
+    return visits.filter(v => isPatientWomanInAgeRange(v.patients || {}, 25, 64));
+  }, [visits]);
+
+  const female14To74Visits = useMemo(() => {
+    return visits.filter(v => isPatientWomanInAgeRange(v.patients || {}, 14, 74));
+  }, [visits]);
+
   const bolsaFamiliaVisits = useMemo(() => {
     return visits.filter(v => isPatientBolsaFamilia(v.patients || {}));
   }, [visits]);
@@ -390,10 +403,22 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
     return visits.filter(v => isPatientIdoso(v.patients || {}));
   }, [visits]);
 
+  const acamadoVisits = useMemo(() => {
+    return visits.filter(v => isPatientAcamado(v.patients || {}));
+  }, [visits]);
+
+  const domiciliadoVisits = useMemo(() => {
+    return visits.filter(v => isPatientDomiciliado(v.patients || {}));
+  }, [visits]);
+
   const displayedMonthlyVisits = useMemo(() => {
     switch (monthlyVisitScope) {
       case 'mulheres':
         return femaleVisits;
+      case 'mulheres_25_64':
+        return female25To64Visits;
+      case 'mulheres_14_74':
+        return female14To74Visits;
       case 'bolsa_familia':
         return bolsaFamiliaVisits;
       case 'loas':
@@ -404,17 +429,25 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
         return hipertensoVisits;
       case 'idosos':
         return idosoVisits;
+      case 'acamados':
+        return acamadoVisits;
+      case 'domiciliados':
+        return domiciliadoVisits;
       default:
         return visits;
     }
   }, [
     visits,
     femaleVisits,
+    female25To64Visits,
+    female14To74Visits,
     bolsaFamiliaVisits,
     loasVisits,
     diabeticVisits,
     hipertensoVisits,
     idosoVisits,
+    acamadoVisits,
+    domiciliadoVisits,
     monthlyVisitScope
   ]);
 
@@ -745,22 +778,27 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
         doc.text(config.sectionListTitle, 14, nextY);
         nextY += 4;
 
-        const detailRows = config.list.map((v, idx) => [
-          idx + 1,
-          formatDate(v.date),
-          v.patients?.name || 'Paciente não localizado',
-          v.patients?.cns ? v.patients.cns.replace(/(\d{3})(\d{4})(\d{4})(\d{4})/, '$1 $2 $3 $4') : 'Sem CNS',
-          getVisitProfileLabel(v.patients || {}),
-          v.type || 'Rotina',
-          v.outcome || 'Realizada'
-        ]);
+        const detailRows = config.list.map((v, idx) => {
+          const p = v.patients || {};
+          const ageStr = p.birth_date ? `${getAgeNumber(p.birth_date)}a` : '-';
+          return [
+            idx + 1,
+            formatDate(v.date),
+            p.name || 'Paciente não localizado',
+            ageStr,
+            p.cns ? p.cns.replace(/(\d{3})(\d{4})(\d{4})(\d{4})/, '$1 $2 $3 $4') : 'Sem CNS',
+            getVisitProfileLabel(p),
+            v.type || 'Rotina',
+            v.outcome || 'Realizada'
+          ];
+        });
 
         autoTable(doc, {
           startY: nextY,
-          head: [['Nº', 'Data', config.citizenLabel, 'Cartão SUS (CNS)', 'Perfil / Benefícios', 'Atendimento', 'Desfecho']],
+          head: [['Nº', 'Data', config.citizenLabel, 'Idade', 'Cartão SUS (CNS)', 'Perfil / Benefícios', 'Atendimento', 'Desfecho']],
           body: detailRows,
           headStyles: { fillColor: config.primaryColor },
-          styles: { fontSize: 7.2, cellPadding: 2.3 },
+          styles: { fontSize: 7, cellPadding: 2.2 },
           alternateRowStyles: { fillColor: config.altFillColor }
         });
 
@@ -780,12 +818,61 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
           altFillColor: [253, 242, 248],
           fileSlug: 'Mulheres',
           extraRows: [
+            ['Mulheres de 25 a 64 anos', female25To64Visits.length],
+            ['Mulheres de 14 a 74 anos', female14To74Visits.length],
             ['Visitas a Gestantes (Pré-natal / Puerpério)', femaleVisits.filter(v => v.patients?.categories?.includes('Gestante')).length],
             ['Visitas a Mulheres Hipertensas', femaleVisits.filter(v => isPatientHipertenso(v.patients || {})).length],
             ['Visitas a Mulheres Diabéticas', femaleVisits.filter(v => isPatientDiabetic(v.patients || {})).length],
             ['Visitas a Mulheres Idosas (60+)', femaleVisits.filter(v => isPatientIdoso(v.patients || {})).length],
             ['Visitas a Mulheres com Bolsa Família', femaleVisits.filter(v => isPatientBolsaFamilia(v.patients || {})).length],
             ['Visitas a Mulheres com BPC / LOAS', femaleVisits.filter(v => isPatientLoas(v.patients || {})).length]
+          ]
+        });
+        return;
+      }
+
+      if (resolvedMode === 'mulheres_25_64') {
+        renderFocusedMonthlyPDF({
+          title: 'PRODUÇÃO MENSAL - MULHERES DE 25 A 64 ANOS (ACS)',
+          sectionSummaryTitle: 'I. RESUMO DE VISITAS - MULHERES (25 A 64 ANOS)',
+          sectionListTitle: 'II. RELAÇÃO NOMINAL - MULHERES DE 25 A 64 ANOS',
+          summaryHeader: 'Indicador - Mulheres (25 a 64 anos)',
+          citizenLabel: 'Nome da Cidadã',
+          list: female25To64Visits,
+          primaryColor: [192, 38, 211],
+          titleColor: [162, 28, 175],
+          altFillColor: [253, 244, 255],
+          fileSlug: 'Mulheres_25_a_64_anos',
+          extraRows: [
+            ['Gestantes nesta faixa', female25To64Visits.filter(v => v.patients?.categories?.includes('Gestante')).length],
+            ['Hipertensas nesta faixa', female25To64Visits.filter(v => isPatientHipertenso(v.patients || {})).length],
+            ['Diabéticas nesta faixa', female25To64Visits.filter(v => isPatientDiabetic(v.patients || {})).length],
+            ['Com Bolsa Família', female25To64Visits.filter(v => isPatientBolsaFamilia(v.patients || {})).length],
+            ['Com BPC / LOAS', female25To64Visits.filter(v => isPatientLoas(v.patients || {})).length]
+          ]
+        });
+        return;
+      }
+
+      if (resolvedMode === 'mulheres_14_74') {
+        renderFocusedMonthlyPDF({
+          title: 'PRODUÇÃO MENSAL - MULHERES DE 14 A 74 ANOS (ACS)',
+          sectionSummaryTitle: 'I. RESUMO DE VISITAS - MULHERES (14 A 74 ANOS)',
+          sectionListTitle: 'II. RELAÇÃO NOMINAL - MULHERES DE 14 A 74 ANOS',
+          summaryHeader: 'Indicador - Mulheres (14 a 74 anos)',
+          citizenLabel: 'Nome da Cidadã',
+          list: female14To74Visits,
+          primaryColor: [225, 29, 72],
+          titleColor: [190, 18, 60],
+          altFillColor: [255, 241, 242],
+          fileSlug: 'Mulheres_14_a_74_anos',
+          extraRows: [
+            ['Subgrupo 25 a 64 anos', female14To74Visits.filter(v => isPatientWomanInAgeRange(v.patients || {}, 25, 64)).length],
+            ['Gestantes nesta faixa', female14To74Visits.filter(v => v.patients?.categories?.includes('Gestante')).length],
+            ['Hipertensas nesta faixa', female14To74Visits.filter(v => isPatientHipertenso(v.patients || {})).length],
+            ['Diabéticas nesta faixa', female14To74Visits.filter(v => isPatientDiabetic(v.patients || {})).length],
+            ['Com Bolsa Família', female14To74Visits.filter(v => isPatientBolsaFamilia(v.patients || {})).length],
+            ['Com BPC / LOAS', female14To74Visits.filter(v => isPatientLoas(v.patients || {})).length]
           ]
         });
         return;
@@ -895,6 +982,48 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
         return;
       }
 
+      if (resolvedMode === 'acamados') {
+        renderFocusedMonthlyPDF({
+          title: 'PRODUÇÃO MENSAL - VISITAS A ACAMADOS (ACS)',
+          sectionSummaryTitle: 'I. RESUMO DE VISITAS - PACIENTES ACAMADOS',
+          sectionListTitle: 'II. RELAÇÃO NOMINAL - VISITAS A ACAMADOS',
+          summaryHeader: 'Indicador - Pacientes Acamados (Restritos ao Leito)',
+          citizenLabel: 'Nome do Cidadão',
+          list: acamadoVisits,
+          primaryColor: [71, 85, 105],
+          titleColor: [51, 65, 85],
+          altFillColor: [248, 250, 252],
+          fileSlug: 'Acamados',
+          extraRows: [
+            ['Acamados Idosos (60+)', acamadoVisits.filter(v => isPatientIdoso(v.patients || {})).length],
+            ['Acamados Hipertensos', acamadoVisits.filter(v => isPatientHipertenso(v.patients || {})).length],
+            ['Acamados Diabéticos', acamadoVisits.filter(v => isPatientDiabetic(v.patients || {})).length]
+          ]
+        });
+        return;
+      }
+
+      if (resolvedMode === 'domiciliados') {
+        renderFocusedMonthlyPDF({
+          title: 'PRODUÇÃO MENSAL - VISITAS A DOMICILIADOS (ACS)',
+          sectionSummaryTitle: 'I. RESUMO DE VISITAS - PACIENTES DOMICILIADOS',
+          sectionListTitle: 'II. RELAÇÃO NOMINAL - VISITAS A DOMICILIADOS',
+          summaryHeader: 'Indicador - Pacientes Domiciliados',
+          citizenLabel: 'Nome do Cidadão',
+          list: domiciliadoVisits,
+          primaryColor: [2, 132, 199],
+          titleColor: [3, 105, 161],
+          altFillColor: [240, 249, 255],
+          fileSlug: 'Domiciliados',
+          extraRows: [
+            ['Domiciliados Idosos (60+)', domiciliadoVisits.filter(v => isPatientIdoso(v.patients || {})).length],
+            ['Domiciliados Hipertensos', domiciliadoVisits.filter(v => isPatientHipertenso(v.patients || {})).length],
+            ['Domiciliados Diabéticos', domiciliadoVisits.filter(v => isPatientDiabetic(v.patients || {})).length]
+          ]
+        });
+        return;
+      }
+
       doc.setFontSize(16);
       doc.setTextColor(13, 148, 136);
       doc.text('CONSOLIDAÇÃO MENSAL DE PRODUÇÃO - ACS', 14, 20);
@@ -910,15 +1039,15 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
 
       const vGestantes = visits.filter(v => v.patients?.categories?.includes('Gestante')).length;
       const vCriancas = visits.filter(v => isPatientChild(v.patients || {})).length;
-      const vAcamados = visits.filter(v => isPatientAcamado(v.patients || {})).length;
-      const vDomiciliados = visits.filter(v => isPatientDomiciliado(v.patients || {})).length;
       const vMental = visits.filter(v => v.patients?.categories?.includes('SaudeMental') || v.patients?.categories?.includes('Saúde Mental')).length;
 
       const summaryData = [
         ['Total de Visitas Domiciliares Realizadas', vRealizadas],
         ['Total de Visitas Domiciliares Ausentes', vAusentes],
         ['Total de Visitas Domiciliares Recusadas', vRecusadas],
-        ['Visitas para Mulheres (Total Separado)', femaleVisits.length],
+        ['Visitas para Mulheres (Total Geral)', femaleVisits.length],
+        ['Visitas para Mulheres (25 a 64 anos)', female25To64Visits.length],
+        ['Visitas para Mulheres (14 a 74 anos)', female14To74Visits.length],
         ['Visitas a Beneficiários do Bolsa Família', bolsaFamiliaVisits.length],
         ['Visitas a Beneficiários do LOAS / BPC', loasVisits.length],
         ['Visitas a Diabéticos (Acompanhamento Glicêmico/Pés)', diabeticVisits.length],
@@ -926,8 +1055,8 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
         ['Visitas a Idosos (60+)', idosoVisits.length],
         ['Visitas a Gestantes (Pré-natal / Puerpério)', vGestantes],
         ['Visitas a Crianças (Puericultura e Vacinas)', vCriancas],
-        ['Visitas a Acamados', vAcamados],
-        ['Visitas a Domiciliados', vDomiciliados],
+        ['Visitas a Acamados', acamadoVisits.length],
+        ['Visitas a Domiciliados', domiciliadoVisits.length],
         ['Visitas a Usuários de Saúde Mental', vMental]
       ];
 
@@ -955,20 +1084,25 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
       doc.text('II. RELAÇÃO NOMINAL DE TODAS AS VISITAS', 14, nextY);
       nextY += 4;
 
-      const detailData = visits.map((v, idx) => [
-        idx + 1,
-        formatDate(v.date),
-        v.patients?.name || 'Paciente não localizado',
-        isPatientWoman(v.patients || {}) ? 'F' : (v.patients?.gender === 'Masculino' || v.patients?.gender === 'M' ? 'M' : '-'),
-        v.patients?.cns ? v.patients.cns.replace(/(\d{3})(\d{4})(\d{4})(\d{4})/, '$1 $2 $3 $4') : 'Sem CNS',
-        getVisitProfileLabel(v.patients || {}),
-        v.type || 'Rotina',
-        v.outcome || 'Realizada'
-      ]);
+      const detailData = visits.map((v, idx) => {
+        const p = v.patients || {};
+        const sexStr = isPatientWoman(p) ? 'F' : (p.gender === 'Masculino' || p.gender === 'M' ? 'M' : '-');
+        const ageStr = p.birth_date ? `${getAgeNumber(p.birth_date)}a` : '-';
+        return [
+          idx + 1,
+          formatDate(v.date),
+          p.name || 'Paciente não localizado',
+          `${sexStr} / ${ageStr}`,
+          p.cns ? p.cns.replace(/(\d{3})(\d{4})(\d{4})(\d{4})/, '$1 $2 $3 $4') : 'Sem CNS',
+          getVisitProfileLabel(p),
+          v.type || 'Rotina',
+          v.outcome || 'Realizada'
+        ];
+      });
 
       autoTable(doc, {
         startY: nextY,
-        head: [['Nº', 'Data', 'Nome do Cidadão', 'Sexo', 'Cartão SUS (CNS)', 'Perfil / Benefícios', 'Atendimento', 'Desfecho']],
+        head: [['Nº', 'Data', 'Nome do Cidadão', 'Sexo / Idade', 'Cartão SUS (CNS)', 'Perfil / Benefícios', 'Atendimento', 'Desfecho']],
         body: detailData,
         headStyles: { fillColor: [59, 130, 246] },
         styles: { fontSize: 7, cellPadding: 2.2 },
@@ -993,18 +1127,23 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
         doc.setTextColor(...titleColor);
         doc.text(`${sectionHeading} (${list.length})`, 14, secY);
 
-        const rows = list.map((v, idx) => [
-          idx + 1,
-          formatDate(v.date),
-          v.patients?.name || 'Paciente não localizado',
-          v.patients?.cns ? v.patients.cns.replace(/(\d{3})(\d{4})(\d{4})(\d{4})/, '$1 $2 $3 $4') : 'Sem CNS',
-          v.type || 'Rotina',
-          v.outcome || 'Realizada'
-        ]);
+        const rows = list.map((v, idx) => {
+          const p = v.patients || {};
+          const ageStr = p.birth_date ? `${getAgeNumber(p.birth_date)} anos` : '-';
+          return [
+            idx + 1,
+            formatDate(v.date),
+            p.name || 'Paciente não localizado',
+            ageStr,
+            p.cns ? p.cns.replace(/(\d{3})(\d{4})(\d{4})(\d{4})/, '$1 $2 $3 $4') : 'Sem CNS',
+            v.type || 'Rotina',
+            v.outcome || 'Realizada'
+          ];
+        });
 
         autoTable(doc, {
           startY: secY + 4,
-          head: [['Nº', 'Data', citizenHeading, 'Cartão SUS (CNS)', 'Tipo de Atendimento', 'Desfecho']],
+          head: [['Nº', 'Data', citizenHeading, 'Idade', 'Cartão SUS (CNS)', 'Tipo de Atendimento', 'Desfecho']],
           body: rows,
           headStyles: { fillColor: headColor },
           styles: { fontSize: 7.5, cellPadding: 2.5 },
@@ -1013,7 +1152,7 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
       };
 
       appendSeparatedSection(
-        'III. RELAÇÃO SEPARADA - VISITAS PARA MULHERES',
+        'III. RELAÇÃO SEPARADA - VISITAS PARA MULHERES (GERAL)',
         femaleVisits,
         'Nome da Cidadã',
         [190, 24, 93],
@@ -1021,7 +1160,23 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
         [253, 242, 248]
       );
       appendSeparatedSection(
-        'IV. RELAÇÃO SEPARADA - BENEFICIÁRIOS BOLSA FAMÍLIA',
+        'IV. RELAÇÃO SEPARADA - MULHERES DE 25 A 64 ANOS',
+        female25To64Visits,
+        'Nome da Cidadã',
+        [162, 28, 175],
+        [192, 38, 211],
+        [253, 244, 255]
+      );
+      appendSeparatedSection(
+        'V. RELAÇÃO SEPARADA - MULHERES DE 14 A 74 ANOS',
+        female14To74Visits,
+        'Nome da Cidadã',
+        [190, 18, 60],
+        [225, 29, 72],
+        [255, 241, 242]
+      );
+      appendSeparatedSection(
+        'VI. RELAÇÃO SEPARADA - BENEFICIÁRIOS BOLSA FAMÍLIA',
         bolsaFamiliaVisits,
         'Nome do Beneficiário',
         [4, 120, 87],
@@ -1029,7 +1184,7 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
         [236, 253, 245]
       );
       appendSeparatedSection(
-        'V. RELAÇÃO SEPARADA - BENEFICIÁRIOS LOAS / BPC',
+        'VII. RELAÇÃO SEPARADA - BENEFICIÁRIOS LOAS / BPC',
         loasVisits,
         'Nome do Beneficiário',
         [180, 83, 9],
@@ -1037,7 +1192,7 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
         [255, 251, 235]
       );
       appendSeparatedSection(
-        'VI. RELAÇÃO SEPARADA - VISITAS A DIABÉTICOS',
+        'VIII. RELAÇÃO SEPARADA - VISITAS A DIABÉTICOS',
         diabeticVisits,
         'Nome do Cidadão',
         [126, 34, 206],
@@ -1045,7 +1200,7 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
         [250, 245, 255]
       );
       appendSeparatedSection(
-        'VII. RELAÇÃO SEPARADA - VISITAS A HIPERTENSOS',
+        'IX. RELAÇÃO SEPARADA - VISITAS A HIPERTENSOS',
         hipertensoVisits,
         'Nome do Cidadão',
         [190, 18, 60],
@@ -1053,12 +1208,28 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
         [255, 241, 242]
       );
       appendSeparatedSection(
-        'VIII. RELAÇÃO SEPARADA - VISITAS A IDOSOS (60+)',
+        'X. RELAÇÃO SEPARADA - VISITAS A IDOSOS (60+)',
         idosoVisits,
         'Nome do Idoso(a)',
         [194, 65, 12],
         [234, 88, 12],
         [255, 247, 237]
+      );
+      appendSeparatedSection(
+        'XI. RELAÇÃO SEPARADA - VISITAS A ACAMADOS',
+        acamadoVisits,
+        'Nome do Cidadão',
+        [51, 65, 85],
+        [71, 85, 105],
+        [248, 250, 252]
+      );
+      appendSeparatedSection(
+        'XII. RELAÇÃO SEPARADA - VISITAS A DOMICILIADOS',
+        domiciliadoVisits,
+        'Nome do Cidadão',
+        [3, 105, 161],
+        [2, 132, 199],
+        [240, 249, 255]
       );
 
       doc.save(`Producao_Mensal_MA_${user.microarea || 'Geral'}_${selectedMonth}_${selectedYear}.pdf`);
@@ -1817,7 +1988,7 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
           </h2>
           <p className="text-xs text-text-secondary font-medium tracking-tight">
             {categoryFilter === 'Produção Mensal'
-              ? 'Gere o consolidado mensal de todas as visitas e relatórios separados por Mulheres, Bolsa Família, LOAS, Diabéticos, Hipertensos e Idosos.'
+              ? 'Gere o consolidado mensal de todas as visitas e relatórios separados por Mulheres (25–64 e 14–74 anos), Bolsa Família, LOAS, Diabéticos, Hipertensos, Idosos, Acamados e Domiciliados.'
               : 'Gere relatórios nominais por categoria, controle de Acamados e Domiciliados, listagem geral e Produção Mensal.'}
           </p>
         </header>
@@ -1839,7 +2010,26 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
               <FileDown className="w-4 h-4" />
               PDF Mulheres ({femaleVisits.length})
             </button>
-            {monthlyVisitScope !== 'todas' && monthlyVisitScope !== 'mulheres' && (
+            <button
+              onClick={() => generatePDF('mulheres_25_64')}
+              disabled={female25To64Visits.length === 0 || fetchingVisits}
+              className="flex items-center gap-2 px-4 py-2.5 bg-fuchsia-600 text-white rounded-xl font-bold shadow-md shadow-fuchsia-600/20 hover:bg-fuchsia-700 transition-all disabled:opacity-50 text-xs sm:text-sm cursor-pointer"
+            >
+              <FileDown className="w-4 h-4" />
+              PDF Mulheres 25–64 ({female25To64Visits.length})
+            </button>
+            <button
+              onClick={() => generatePDF('mulheres_14_74')}
+              disabled={female14To74Visits.length === 0 || fetchingVisits}
+              className="flex items-center gap-2 px-4 py-2.5 bg-rose-600 text-white rounded-xl font-bold shadow-md shadow-rose-600/20 hover:bg-rose-700 transition-all disabled:opacity-50 text-xs sm:text-sm cursor-pointer"
+            >
+              <FileDown className="w-4 h-4" />
+              PDF Mulheres 14–74 ({female14To74Visits.length})
+            </button>
+            {monthlyVisitScope !== 'todas' &&
+              monthlyVisitScope !== 'mulheres' &&
+              monthlyVisitScope !== 'mulheres_25_64' &&
+              monthlyVisitScope !== 'mulheres_14_74' && (
               <button
                 onClick={() => generatePDF(monthlyVisitScope)}
                 disabled={displayedMonthlyVisits.length === 0 || fetchingVisits}
@@ -1851,6 +2041,8 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                 {monthlyVisitScope === 'diabeticos' && `PDF Diabéticos (${diabeticVisits.length})`}
                 {monthlyVisitScope === 'hipertensos' && `PDF Hipertensos (${hipertensoVisits.length})`}
                 {monthlyVisitScope === 'idosos' && `PDF Idosos (${idosoVisits.length})`}
+                {monthlyVisitScope === 'acamados' && `PDF Acamados (${acamadoVisits.length})`}
+                {monthlyVisitScope === 'domiciliados' && `PDF Domiciliados (${domiciliadoVisits.length})`}
               </button>
             )}
           </div>
@@ -2016,9 +2208,33 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                   monthlyVisitScope === 'mulheres' ? 'border-pink-500 ring-2 ring-pink-500/20' : 'border-pink-200 dark:border-pink-900/40 hover:border-pink-400'
                 }`}
               >
-                <span className="text-[10px] font-bold text-pink-700 dark:text-pink-300 uppercase tracking-wider block">Visitas para Mulheres</span>
+                <span className="text-[10px] font-bold text-pink-700 dark:text-pink-300 uppercase tracking-wider block">Mulheres (Geral)</span>
                 <span className="text-2xl font-bold text-pink-600 dark:text-pink-400 mt-1 block">
                   {femaleVisits.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMonthlyVisitScope('mulheres_25_64')}
+                className={`text-left bg-fuchsia-50/70 dark:bg-fuchsia-950/20 border rounded-2xl p-4 shadow-sm transition-all cursor-pointer ${
+                  monthlyVisitScope === 'mulheres_25_64' ? 'border-fuchsia-500 ring-2 ring-fuchsia-500/20' : 'border-fuchsia-200 dark:border-fuchsia-900/40 hover:border-fuchsia-400'
+                }`}
+              >
+                <span className="text-[10px] font-bold text-fuchsia-700 dark:text-fuchsia-300 uppercase tracking-wider block">Mulheres 25–64 anos</span>
+                <span className="text-2xl font-bold text-fuchsia-600 dark:text-fuchsia-400 mt-1 block">
+                  {female25To64Visits.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMonthlyVisitScope('mulheres_14_74')}
+                className={`text-left bg-rose-50/70 dark:bg-rose-950/20 border rounded-2xl p-4 shadow-sm transition-all cursor-pointer ${
+                  monthlyVisitScope === 'mulheres_14_74' ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-rose-200 dark:border-rose-900/40 hover:border-rose-400'
+                }`}
+              >
+                <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300 uppercase tracking-wider block">Mulheres 14–74 anos</span>
+                <span className="text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1 block">
+                  {female14To74Visits.length}
                 </span>
               </button>
               <button
@@ -2060,12 +2276,12 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
               <button
                 type="button"
                 onClick={() => setMonthlyVisitScope('hipertensos')}
-                className={`text-left bg-rose-50/70 dark:bg-rose-950/20 border rounded-2xl p-4 shadow-sm transition-all cursor-pointer ${
-                  monthlyVisitScope === 'hipertensos' ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-rose-200 dark:border-rose-900/40 hover:border-rose-400'
+                className={`text-left bg-red-50/70 dark:bg-red-950/20 border rounded-2xl p-4 shadow-sm transition-all cursor-pointer ${
+                  monthlyVisitScope === 'hipertensos' ? 'border-red-500 ring-2 ring-red-500/20' : 'border-red-200 dark:border-red-900/40 hover:border-red-400'
                 }`}
               >
-                <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300 uppercase tracking-wider block">Hipertensos</span>
-                <span className="text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1 block">
+                <span className="text-[10px] font-bold text-red-700 dark:text-red-300 uppercase tracking-wider block">Hipertensos</span>
+                <span className="text-2xl font-bold text-red-600 dark:text-red-400 mt-1 block">
                   {hipertensoVisits.length}
                 </span>
               </button>
@@ -2081,6 +2297,30 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                   {idosoVisits.length}
                 </span>
               </button>
+              <button
+                type="button"
+                onClick={() => setMonthlyVisitScope('acamados')}
+                className={`text-left bg-slate-100/80 dark:bg-slate-800/60 border rounded-2xl p-4 shadow-sm transition-all cursor-pointer ${
+                  monthlyVisitScope === 'acamados' ? 'border-slate-500 ring-2 ring-slate-500/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                }`}
+              >
+                <span className="text-[10px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider block">Acamados</span>
+                <span className="text-2xl font-bold text-slate-700 dark:text-slate-200 mt-1 block">
+                  {acamadoVisits.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMonthlyVisitScope('domiciliados')}
+                className={`text-left bg-sky-50/70 dark:bg-sky-950/20 border rounded-2xl p-4 shadow-sm transition-all cursor-pointer ${
+                  monthlyVisitScope === 'domiciliados' ? 'border-sky-500 ring-2 ring-sky-500/20' : 'border-sky-200 dark:border-sky-900/40 hover:border-sky-400'
+                }`}
+              >
+                <span className="text-[10px] font-bold text-sky-700 dark:text-sky-300 uppercase tracking-wider block">Domiciliados</span>
+                <span className="text-2xl font-bold text-sky-600 dark:text-sky-400 mt-1 block">
+                  {domiciliadoVisits.length}
+                </span>
+              </button>
               <div className="bg-bg-secondary dark:bg-slate-900 border border-border dark:border-slate-800 rounded-2xl p-4 shadow-sm">
                 <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider block">Gestantes Atendidas</span>
                 <span className="text-2xl font-bold text-pink-500 mt-1 block">
@@ -2093,12 +2333,6 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                   {visits.filter(v => isPatientChild(v.patients || {})).length}
                 </span>
               </div>
-              <div className="bg-bg-secondary dark:bg-slate-900 border border-border dark:border-slate-800 rounded-2xl p-4 shadow-sm col-span-2 sm:col-span-1 lg:col-span-2">
-                <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider block">Acamados / Domiciliados</span>
-                <span className="text-2xl font-bold text-slate-700 dark:text-slate-200 mt-1 block">
-                  {visits.filter(v => isPatientAcamado(v.patients || {})).length} / {visits.filter(v => isPatientDomiciliado(v.patients || {})).length}
-                </span>
-              </div>
             </div>
 
             {/* Main Visitas List Table Card */}
@@ -2109,17 +2343,25 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                     <Activity className="w-4 h-4 text-teal-600" />
                     {monthlyVisitScope === 'mulheres'
                       ? 'Detalhamento Nominal - Visitas para Mulheres'
-                      : monthlyVisitScope === 'bolsa_familia'
-                        ? 'Detalhamento Nominal - Beneficiários Bolsa Família'
-                        : monthlyVisitScope === 'loas'
-                          ? 'Detalhamento Nominal - Beneficiários LOAS / BPC'
-                          : monthlyVisitScope === 'diabeticos'
-                            ? 'Detalhamento Nominal - Visitas a Diabéticos'
-                            : monthlyVisitScope === 'hipertensos'
-                              ? 'Detalhamento Nominal - Visitas a Hipertensos'
-                              : monthlyVisitScope === 'idosos'
-                                ? 'Detalhamento Nominal - Visitas a Idosos (60+)'
-                                : 'Detalhamento Nominal das Visitas da Competência'}
+                      : monthlyVisitScope === 'mulheres_25_64'
+                        ? 'Detalhamento Nominal - Mulheres (25 a 64 anos)'
+                        : monthlyVisitScope === 'mulheres_14_74'
+                          ? 'Detalhamento Nominal - Mulheres (14 a 74 anos)'
+                          : monthlyVisitScope === 'bolsa_familia'
+                            ? 'Detalhamento Nominal - Beneficiários Bolsa Família'
+                            : monthlyVisitScope === 'loas'
+                              ? 'Detalhamento Nominal - Beneficiários LOAS / BPC'
+                              : monthlyVisitScope === 'diabeticos'
+                                ? 'Detalhamento Nominal - Visitas a Diabéticos'
+                                : monthlyVisitScope === 'hipertensos'
+                                  ? 'Detalhamento Nominal - Visitas a Hipertensos'
+                                  : monthlyVisitScope === 'idosos'
+                                    ? 'Detalhamento Nominal - Visitas a Idosos (60+)'
+                                    : monthlyVisitScope === 'acamados'
+                                      ? 'Detalhamento Nominal - Visitas a Acamados'
+                                      : monthlyVisitScope === 'domiciliados'
+                                        ? 'Detalhamento Nominal - Visitas a Domiciliados'
+                                        : 'Detalhamento Nominal das Visitas da Competência'}
                   </h3>
                   <div className="flex items-center gap-2">
                     {monthlyVisitScope !== 'todas' && (
@@ -2142,11 +2384,15 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                   {[
                     { id: 'todas' as MonthlyVisitScope, label: `Todas (${visits.length})`, activeClass: 'bg-white dark:bg-slate-700 text-teal-700 dark:text-teal-300 shadow-2xs' },
                     { id: 'mulheres' as MonthlyVisitScope, label: `Mulheres (${femaleVisits.length})`, activeClass: 'bg-pink-600 text-white shadow-2xs' },
+                    { id: 'mulheres_25_64' as MonthlyVisitScope, label: `Mulheres 25–64 (${female25To64Visits.length})`, activeClass: 'bg-fuchsia-600 text-white shadow-2xs' },
+                    { id: 'mulheres_14_74' as MonthlyVisitScope, label: `Mulheres 14–74 (${female14To74Visits.length})`, activeClass: 'bg-rose-600 text-white shadow-2xs' },
                     { id: 'bolsa_familia' as MonthlyVisitScope, label: `Bolsa Família (${bolsaFamiliaVisits.length})`, activeClass: 'bg-emerald-600 text-white shadow-2xs' },
                     { id: 'loas' as MonthlyVisitScope, label: `LOAS (${loasVisits.length})`, activeClass: 'bg-amber-600 text-white shadow-2xs' },
                     { id: 'diabeticos' as MonthlyVisitScope, label: `Diabéticos (${diabeticVisits.length})`, activeClass: 'bg-purple-600 text-white shadow-2xs' },
-                    { id: 'hipertensos' as MonthlyVisitScope, label: `Hipertensos (${hipertensoVisits.length})`, activeClass: 'bg-rose-600 text-white shadow-2xs' },
+                    { id: 'hipertensos' as MonthlyVisitScope, label: `Hipertensos (${hipertensoVisits.length})`, activeClass: 'bg-red-600 text-white shadow-2xs' },
                     { id: 'idosos' as MonthlyVisitScope, label: `Idosos (${idosoVisits.length})`, activeClass: 'bg-orange-600 text-white shadow-2xs' },
+                    { id: 'acamados' as MonthlyVisitScope, label: `Acamados (${acamadoVisits.length})`, activeClass: 'bg-slate-700 text-white shadow-2xs' },
+                    { id: 'domiciliados' as MonthlyVisitScope, label: `Domiciliados (${domiciliadoVisits.length})`, activeClass: 'bg-sky-600 text-white shadow-2xs' },
                   ].map(tab => (
                     <button
                       key={tab.id}
@@ -2170,7 +2416,7 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                     <tr className="bg-bg-primary dark:bg-slate-800/30 border-b border-border dark:border-slate-800">
                       <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-text-muted">Data</th>
                       <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-text-muted">Cidadão</th>
-                      <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-text-muted">Sexo</th>
+                      <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-text-muted">Sexo / Idade</th>
                       <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-text-muted">Cartão SUS</th>
                       <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-text-muted">Perfil / Benefícios</th>
                       <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-text-muted">Atendimento</th>
@@ -2182,11 +2428,14 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                       displayedMonthlyVisits.map((v) => {
                         const p = v.patients || {};
                         const isWoman = isPatientWoman(p);
+                        const ageStr = p.birth_date ? `${getAgeNumber(p.birth_date)} anos` : 'N/I';
                         const hasBF = isPatientBolsaFamilia(p);
                         const hasLoas = isPatientLoas(p);
                         const isDiab = isPatientDiabetic(p);
                         const isHip = isPatientHipertenso(p);
                         const isIdoso = isPatientIdoso(p);
+                        const isAcamado = isPatientAcamado(p);
+                        const isDomiciliado = isPatientDomiciliado(p);
                         return (
                           <tr key={v.id} className="hover:bg-bg-primary/50 transition-colors">
                             <td className="px-6 py-4 font-semibold text-text-primary dark:text-white">
@@ -2196,13 +2445,18 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                               {p.name || 'Paciente não localizado'}
                             </td>
                             <td className="px-6 py-4">
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                isWoman
-                                  ? 'bg-pink-100 text-pink-700 dark:bg-pink-950/50 dark:text-pink-300'
-                                  : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                              }`}>
-                                {isWoman ? 'Feminino' : (p.gender || 'Masculino')}
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  isWoman
+                                    ? 'bg-pink-100 text-pink-700 dark:bg-pink-950/50 dark:text-pink-300'
+                                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                }`}>
+                                  {isWoman ? 'Feminino' : (p.gender || 'Masculino')}
+                                </span>
+                                <span className="text-xs font-semibold text-text-secondary">
+                                  {ageStr}
+                                </span>
+                              </div>
                             </td>
                             <td className="px-6 py-4 text-text-secondary font-semibold">
                               {p.cns ? p.cns.replace(/(\d{3})(\d{4})(\d{4})(\d{4})/, '$1 $2 $3 $4') : 'Sem CNS'}
@@ -2234,7 +2488,17 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                                     Idoso
                                   </span>
                                 )}
-                                {!hasBF && !hasLoas && !isDiab && !isHip && !isIdoso && (
+                                {isAcamado && (
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                                    Acamado
+                                  </span>
+                                )}
+                                {isDomiciliado && (
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300">
+                                    Domiciliado
+                                  </span>
+                                )}
+                                {!hasBF && !hasLoas && !isDiab && !isHip && !isIdoso && !isAcamado && !isDomiciliado && (
                                   <span className="text-xs text-text-muted">-</span>
                                 )}
                               </div>

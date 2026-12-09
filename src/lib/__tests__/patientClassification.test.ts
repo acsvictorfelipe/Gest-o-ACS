@@ -5,6 +5,7 @@ import {
   isPatientDomiciliado,
   isPatientAcamadoOuDomiciliado,
   isPatientWoman,
+  isPatientWomanInAgeRange,
   isPatientBolsaFamilia,
   isPatientLoas,
   isPatientIdoso,
@@ -139,6 +140,31 @@ describe('Patient Classification: Acamado, Domiciliado & Woman', () => {
       expect(isPatientIdoso({ categories: ['Idoso'] })).toBe(true);
       expect(isPatientIdoso({ birth_date: '1950-01-01', categories: ['Adulto'] })).toBe(true);
       expect(isPatientIdoso({ birth_date: '1995-05-10', categories: ['Adulto'] })).toBe(false);
+    });
+  });
+
+  describe('isPatientWomanInAgeRange', () => {
+    const refDate = new Date(2026, 11, 9, 12, 0, 0);
+
+    it('matches women aged 25 to 64 inclusive and excludes outside bounds', () => {
+      expect(isPatientWomanInAgeRange({ gender: 'Feminino', birth_date: '2002-12-09' }, 25, 64, refDate)).toBe(false); // 24
+      expect(isPatientWomanInAgeRange({ gender: 'Feminino', birth_date: '2001-12-09' }, 25, 64, refDate)).toBe(true);  // 25
+      expect(isPatientWomanInAgeRange({ gender: 'Feminino', birth_date: '1962-12-09' }, 25, 64, refDate)).toBe(true);  // 64
+      expect(isPatientWomanInAgeRange({ gender: 'Feminino', birth_date: '1961-12-09' }, 25, 64, refDate)).toBe(false); // 65
+    });
+
+    it('matches women aged 14 to 74 inclusive and excludes outside bounds', () => {
+      expect(isPatientWomanInAgeRange({ gender: 'Feminino', birth_date: '2013-12-09' }, 14, 74, refDate)).toBe(false); // 13
+      expect(isPatientWomanInAgeRange({ gender: 'Feminino', birth_date: '2012-12-09' }, 14, 74, refDate)).toBe(true);  // 14
+      expect(isPatientWomanInAgeRange({ gender: 'Feminino', birth_date: '1952-12-09' }, 14, 74, refDate)).toBe(true);  // 74
+      expect(isPatientWomanInAgeRange({ gender: 'Feminino', birth_date: '1951-12-09' }, 14, 74, refDate)).toBe(false); // 75
+    });
+
+    it('excludes male patients, missing/invalid birth_date, and supports Gestante fallback', () => {
+      expect(isPatientWomanInAgeRange({ gender: 'Masculino', birth_date: '1990-01-01' }, 25, 64, refDate)).toBe(false);
+      expect(isPatientWomanInAgeRange({ gender: 'Feminino', birth_date: '' }, 14, 74, refDate)).toBe(false);
+      expect(isPatientWomanInAgeRange({ gender: 'Feminino' }, 14, 74, refDate)).toBe(false);
+      expect(isPatientWomanInAgeRange({ categories: ['Gestante'], birth_date: '1998-06-15' }, 25, 64, refDate)).toBe(true);
     });
   });
 });

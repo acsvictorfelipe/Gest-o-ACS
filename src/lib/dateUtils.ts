@@ -246,6 +246,28 @@ export function isPatientWoman(patient: any): boolean {
 }
 
 /**
+ * Verifica se a paciente é mulher dentro de uma faixa etária inclusiva (minAge <= idade <= maxAge).
+ */
+export function isPatientWomanInAgeRange(
+  patient: any,
+  minAge: number,
+  maxAge: number,
+  referenceDate?: Date
+): boolean {
+  if (!patient || !isPatientWoman(patient)) return false;
+  const birth = parseBirthDate(patient.birth_date);
+  if (!birth) return false;
+
+  const ref = referenceDate || new Date();
+  let age = ref.getFullYear() - birth.getFullYear();
+  const m = ref.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && ref.getDate() < birth.getDate())) {
+    age--;
+  }
+  return age >= minAge && age <= maxAge;
+}
+
+/**
  * Verifica se um paciente é beneficiário do BPC / LOAS.
  */
 export function isPatientLoas(patient: any): boolean {
