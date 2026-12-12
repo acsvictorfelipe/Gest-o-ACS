@@ -278,9 +278,9 @@ export function VisitasHistoricoSection({
     });
 
     // 3. Local visits (visitasGerais)
-    if (formData.clinicalData.visitasGerais) {
+    if (Array.isArray(formData?.clinicalData?.visitasGerais)) {
       formData.clinicalData.visitasGerais.forEach((v: any, index: number) => {
-        if (v.date === undefined) return;
+        if (!v || v.date === undefined) return;
         
         // Evitar duplicar se já existir na lista do banco de dados na mesma data
         const isDup = v.date ? dbVisits.some(dbV => dbV.date?.split('T')[0] === v.date && dbV.summary === v.summary) : false;
@@ -299,8 +299,10 @@ export function VisitasHistoricoSection({
       });
     }
 
+    const categoriesArr = Array.isArray(formData?.categories) ? formData.categories : [];
+
     // 4. Criança Section Milestones
-    if (formData.categories.includes('Criança') && formData.clinicalData.crianca) {
+    if (categoriesArr.includes('Criança') && formData?.clinicalData?.crianca) {
       const kid = formData.clinicalData.crianca;
 
       if (kid.visita30dias) {
@@ -325,7 +327,7 @@ export function VisitasHistoricoSection({
     }
 
     // 5. Gestante Section Milestones
-    if (formData.categories.includes('Gestante') && formData.clinicalData.gestante) {
+    if (categoriesArr.includes('Gestante') && formData?.clinicalData?.gestante) {
       const gest = formData.clinicalData.gestante;
 
       if (gest.dum) {
@@ -378,8 +380,8 @@ export function VisitasHistoricoSection({
     // 2. Text Search
     if (searchTerm.trim() !== '') {
       const term = searchTerm.toLowerCase();
-      const titleMatches = item.title.toLowerCase().includes(term);
-      const summaryMatches = item.summary?.toLowerCase().includes(term) || false;
+      const titleMatches = String(item.title || '').toLowerCase().includes(term);
+      const summaryMatches = String(item.summary || '').toLowerCase().includes(term);
       const dateMatches = formatDate(item.date).includes(term);
       return titleMatches || summaryMatches || dateMatches;
     }

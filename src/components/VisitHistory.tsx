@@ -21,6 +21,33 @@ import { queryClient } from '../lib/queryClient';
 import { syncAffectedPatientsAfterVisitDateChange } from '../lib/visitDateSync';
 import { getTemplateForType, isDefaultVisitTemplate } from '../constants/visitTemplates';
 import { exportMonthlyVisitsToExcel } from '../lib/excelExport';
+import { isAdminRole, isGestorRole } from '../lib/roleUtils';
+
+function normalizeVisitPatient(raw: any) {
+  if (Array.isArray(raw)) return raw[0] || null;
+  return raw && typeof raw === 'object' ? raw : null;
+}
+
+function normalizeVisitCategories(raw: any): string[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((c): c is string => typeof c === 'string' && c.trim() !== '');
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((c): c is string => typeof c === 'string' && c.trim() !== '');
+        }
+      } catch {
+        // ignore JSON parse error and treat as single string
+      }
+    }
+    return [trimmed];
+  }
+  return [];
+}
 
 type PeriodKey = 'hoje' | '7d' | '30d' | '90d' | 'todos';
 
@@ -85,47 +112,98 @@ export function VisitHistory({ user }: { user: any }) {
       setLoading(false);
       return;
     }
-    if (!user.microarea && user.role !== 'Administrador') return;
+    if (!user.microarea && !isAdminRole(user.role) && !isGestorRole(user.role)) return;
     setLoading(true);
     try {
-      let query = supabase
-        .from('visits')
-        .select(`
-          *,
-          patients (
-            name,
-            cns,
-            birth_date,
-            categories
-          )
-        `)
-        .order('date', { ascending: false });
-
-      if (user.role === 'Administrador') {
-        // No filters for Admin
-      } else if (user.role === 'Gestor') {
-        query = query.eq('area_color', user.color);
-      } else {
-        query = query.eq('agent_id', user.id);
-      }
-
-      // Apply period filter server-side for performance
       const periodStart = getPeriodStart(period);
-      if (periodStart) {
-        query = query.gte('date', periodStart);
+      const pageSize = 1000;
+      const maxRows = 10000;
+
+      const runPaginatedVisitQuery = async (withJoin: boolean) => {
+        const rows: any[] = [];
+        let pageIdx = 0;
+        let hasMore = true;
+
+        while (hasMore && rows.length < maxRows) {
+          let query = supabase
+            .from('visits')
+            .select(
+              withJoin
+                ? `
+                  *,
+                  patients (
+                    id,
+                    name,
+                    cns,
+                    birth_date,
+                    categories
+                  )
+                `
+                : '*'
+            )
+            .order('date', { ascending: false })
+            .range(pageIdx * pageSize, (pageIdx + 1) * pageSize - 1);
+
+          if (isAdminRole(user.role)) {
+            // No filters for Admin
+          } else if (isGestorRole(user.role)) {
+            query = query.eq('area_color', user.color);
+          } else {
+            query = query.eq('agent_id', user.id);
+          }
+
+          if (periodStart) {
+            query = query.gte('date', periodStart);
+          }
+
+          const { data, error } = await query;
+          if (error) throw error;
+
+          if (data && data.length > 0) {
+            rows.push(...data);
+            if (data.length < pageSize) {
+              hasMore = false;
+            } else {
+              pageIdx++;
+            }
+          } else {
+            hasMore = false;
+          }
+        }
+        return rows;
+      };
+
+      let fetchedVisits: any[] = [];
+      try {
+        fetchedVisits = await runPaginatedVisitQuery(true);
+      } catch (joinErr) {
+        console.warn('Joined visits query failed, falling back to separate fetch:', joinErr);
+        const [rawVisits, rawPatients] = await Promise.all([
+          runPaginatedVisitQuery(false),
+          fetchTableWithFilters<any>('patients', user, {
+            select: 'id, name, cns, birth_date, categories',
+          }),
+        ]);
+        const patientsMap: Record<string, any> = {};
+        (rawPatients || []).forEach((p: any) => {
+          if (p?.id) patientsMap[p.id] = p;
+        });
+        fetchedVisits = rawVisits.map((v: any) => ({
+          ...v,
+          patients: v.patient_id ? patientsMap[v.patient_id] || null : null,
+        }));
       }
 
-      const { data, error } = await query;
-      if (error) throw error;
-      setVisits(data || []);
+      setVisits(fetchedVisits);
 
       // Handle search from state
       const locationState = window.history.state?.usr;
       if (locationState?.search) {
         setSearchTerm(locationState.search);
       }
-    } catch (error) {
-      console.error("Error fetching visits:", error);
+    } catch (error: any) {
+      console.error('Error fetching visits:', error);
+      toastError(error?.message || 'Erro ao carregar o histórico de visitas.');
     } finally {
       setLoading(false);
     }
@@ -320,9 +398,12 @@ export function VisitHistory({ user }: { user: any }) {
   };
 
   const filteredVisits = visits.filter(v => {
-    const patientName = v.patients?.name || '';
-    const matchesSearch = patientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      v.patients?.cns?.includes(searchTerm);
+    const patient = normalizeVisitPatient(v?.patients);
+    const patientName = String(patient?.name || '');
+    const patientCns = String(patient?.cns || '');
+    const searchLower = searchTerm.toLowerCase();
+    const matchesSearch = patientName.toLowerCase().includes(searchLower) ||
+      patientCns.includes(searchTerm);
     const matchesType = filterType === 'Todas' || v.type === filterType;
     return matchesSearch && matchesType;
   });
@@ -356,12 +437,11 @@ export function VisitHistory({ user }: { user: any }) {
           orderBy: { column: 'name', ascending: true },
         }),
         fetchTableWithFilters<any>('households', user, {
-          select: 'id, address, number, complement, contact',
+          select: 'id, address, number, complement',
         }),
         period === 'todos' && !searchTerm && filterType === 'Todas'
           ? Promise.resolve(visits)
           : fetchTableWithFilters<any>('visits', user, {
-              select: '*, patients(id, name, cns, birth_date, gender, categories, clinical_data)',
               orderBy: { column: 'date', ascending: false },
             }),
       ]);
@@ -543,12 +623,15 @@ export function VisitHistory({ user }: { user: any }) {
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {paginatedVisits.length > 0 ? (
-                  paginatedVisits.map((v) => (
+                  paginatedVisits.map((v) => {
+                    const patient = normalizeVisitPatient(v?.patients);
+                    const patientCategories = normalizeVisitCategories(patient?.categories);
+                    return (
                     <tr key={v.id} className="hover:bg-bg-primary/50 dark:hover:bg-slate-800/30 transition-colors group cursor-pointer" onClick={() => navigate(`/editar-paciente/${v.patient_id}`)}>
                       <td className="pl-5 pr-2 py-4" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
-                          aria-label={`Selecionar visita de ${v.patients?.name || 'paciente'}`}
+                          aria-label={`Selecionar visita de ${patient?.name || 'paciente'}`}
                           checked={selectedVisitIds.includes(v.id)}
                           onChange={(e) => {
                             if (e.target.checked) {
@@ -581,15 +664,15 @@ export function VisitHistory({ user }: { user: any }) {
                       </td>
                       <td className="px-6 py-4">
                         <div>
-                          <p className="text-sm font-semibold text-text-primary dark:text-white leading-tight uppercase">{v.patients?.name}</p>
+                          <p className="text-sm font-semibold text-text-primary dark:text-white leading-tight uppercase">{patient?.name || 'Paciente não localizado'}</p>
                           <p className="text-[10px] text-text-muted font-medium">
-                            {v.patients?.birth_date ? `Nasc: ${formatDate(v.patients.birth_date)}` : `CNS: ${v.patients?.cns}`}
+                            {patient?.birth_date ? `Nasc: ${formatDate(patient.birth_date)}` : `CNS: ${patient?.cns || '-'}`}
                           </p>
                         </div>
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex flex-wrap gap-1">
-                          {(v.patients?.categories || []).slice(0, 3).map((cat: string) => {
+                          {patientCategories.slice(0, 3).map((cat: string) => {
                             const colors: Record<string, string> = {
                               'Gestante': 'bg-pink-100 text-pink-700',
                               'Criança': 'bg-blue-100 text-blue-700',
@@ -602,7 +685,7 @@ export function VisitHistory({ user }: { user: any }) {
                             };
                             const label =
                               cat === 'AcamadoDomiciliado'
-                                ? v.patients?.clinical_data?.acamadodomiciliado?.condicao === 'Domiciliado'
+                                ? patient?.clinical_data?.acamadodomiciliado?.condicao === 'Domiciliado'
                                   ? 'Domiciliado'
                                   : 'Acamado'
                                 : cat === 'SaudeMental'
@@ -650,7 +733,8 @@ export function VisitHistory({ user }: { user: any }) {
                         </div>
                       </td>
                     </tr>
-                  ))
+                  );
+                  })
                 ) : (
                   <tr>
                     <td colSpan={6} className="px-8 py-24 text-center">

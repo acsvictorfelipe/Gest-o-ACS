@@ -422,12 +422,17 @@ export const isChildAge = (birthDate: string): boolean => {
   return today <= twoYears;
 };
 
-export const formatDate = (dateStr: string) => {
+export const formatDate = (dateStr: any) => {
   if (!dateStr) return '';
+  const str = dateStr instanceof Date
+    ? dateStr.toISOString()
+    : typeof dateStr === 'string'
+      ? dateStr
+      : String(dateStr);
   // Handle ISO strings by taking only the date part
-  const cleanDate = dateStr.includes('T') ? dateStr.split('T')[0] : dateStr;
+  const cleanDate = str.includes('T') ? str.split('T')[0] : str;
   const parts = cleanDate.split('-');
-  if (parts.length !== 3) return dateStr;
+  if (parts.length !== 3) return str;
   const [year, month, day] = parts;
   return `${day}/${month}/${year}`;
 };
