@@ -23,10 +23,12 @@ import {
   Droplets,
   Printer,
   FileText,
+  FileSpreadsheet,
   LayoutGrid,
   ArrowUpDown
 } from 'lucide-react';
 import { UI_CONFIG } from '../constants';
+import { useToast } from './Toast';
 
 import { 
   calculateAge, 
@@ -48,6 +50,11 @@ import {
   getPatientLastVisitAt
 } from '../lib/dateUtils';
 import { isAdminRole, isGestorRole } from '../lib/roleUtils';
+import {
+  exportHouseholdsWithHistoryToExcel,
+  exportMonthlyVisitsToExcel,
+  exportPatientsWithHistoryToExcel,
+} from '../lib/excelExport';
 
 type MonthlyVisitScope =
   | 'todas'
@@ -63,6 +70,7 @@ type MonthlyVisitScope =
   | 'domiciliados';
 
 export function Reports({ user, initialCategory = 'Geral' }: { user: any; initialCategory?: string }) {
+  const { success, error: toastError } = useToast();
   const [patients, setPatients] = useState<any[]>([]);
   const [households, setHouseholds] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -74,11 +82,19 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [visits, setVisits] = useState<any[]>([]);
+  const [allVisits, setAllVisits] = useState<any[]>([]);
+  const [allVisitsLoaded, setAllVisitsLoaded] = useState(false);
   const [fetchingVisits, setFetchingVisits] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   useEffect(() => {
     setCategoryFilter(initialCategory);
   }, [initialCategory]);
+
+  useEffect(() => {
+    setAllVisitsLoaded(false);
+    setAllVisits([]);
+  }, [user?.id, user?.role, user?.color]);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -111,6 +127,28 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
     fetchData();
   }, [user?.microarea, user?.id, user?.role, user?.color]);
 
+  const fetchAllVisitsForUser = async () => {
+    const fetched = await fetchTableWithFilters<any>('visits', user, {
+      select: `
+        *,
+        patients (
+          id,
+          name,
+          cns,
+          birth_date,
+          gender,
+          categories,
+          clinical_data
+        )
+      `,
+      orderBy: { column: 'date', ascending: true }
+    });
+    const list = fetched || [];
+    setAllVisits(list);
+    setAllVisitsLoaded(true);
+    return list;
+  };
+
   useEffect(() => {
     if (categoryFilter !== 'Produção Mensal') return;
     
@@ -121,24 +159,10 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
       }
       setFetchingVisits(true);
       try {
-        const allVisits = await fetchTableWithFilters<any>('visits', user, {
-          select: `
-            *,
-            patients (
-              id,
-              name,
-              cns,
-              birth_date,
-              gender,
-              categories,
-              clinical_data
-            )
-          `,
-          orderBy: { column: 'date', ascending: true }
-        });
+        const fetchedAllVisits = await fetchAllVisitsForUser();
 
         // Filter by selected year and month
-        const filtered = (allVisits || []).filter(v => {
+        const filtered = fetchedAllVisits.filter(v => {
           if (!v.date) return false;
           const dateParts = v.date.split('-');
           if (dateParts.length < 2) return false;
@@ -679,6 +703,71 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
       .map(v => v.label);
     
     return { consultas, tomadas, pendentes, ageInMonths };
+  };
+
+  const handleExportExcel = async (monthlyMode?: MonthlyVisitScope | 'completo') => {
+    if (!user) return;
+    setExportingExcel(true);
+    try {
+      const resolvedAllVisits = allVisitsLoaded ? allVisits : await fetchAllVisitsForUser();
+
+      if (categoryFilter === 'Produção Mensal') {
+        const resolvedMode: MonthlyVisitScope | 'completo' =
+          monthlyMode || (monthlyVisitScope !== 'todas' ? monthlyVisitScope : 'completo');
+
+        const scopeMeta: Record<MonthlyVisitScope | 'completo', { list: any[]; label: string; slug: string }> = {
+          completo: { list: visits, label: 'Todas as Visitas', slug: 'Todas_Visitas' },
+          todas: { list: visits, label: 'Todas as Visitas', slug: 'Todas_Visitas' },
+          mulheres: { list: femaleVisits, label: 'Mulheres (Geral)', slug: 'Mulheres' },
+          mulheres_25_64: { list: female25To64Visits, label: 'Mulheres 25 a 64', slug: 'Mulheres_25_64' },
+          mulheres_14_74: { list: female14To74Visits, label: 'Mulheres 14 a 74', slug: 'Mulheres_14_74' },
+          bolsa_familia: { list: bolsaFamiliaVisits, label: 'Bolsa Família', slug: 'Bolsa_Familia' },
+          loas: { list: loasVisits, label: 'LOAS BPC', slug: 'LOAS' },
+          diabeticos: { list: diabeticVisits, label: 'Diabéticos', slug: 'Diabeticos' },
+          hipertensos: { list: hipertensoVisits, label: 'Hipertensos', slug: 'Hipertensos' },
+          idosos: { list: idosoVisits, label: 'Idosos 60+', slug: 'Idosos' },
+          acamados: { list: acamadoVisits, label: 'Acamados', slug: 'Acamados' },
+          domiciliados: { list: domiciliadoVisits, label: 'Domiciliados', slug: 'Domiciliados' },
+        };
+
+        const target = scopeMeta[resolvedMode] || scopeMeta.completo;
+        const periodLabel = `${String(selectedMonth).padStart(2, '0')}_${selectedYear}`;
+
+        await exportMonthlyVisitsToExcel({
+          filteredVisits: target.list,
+          allVisits: resolvedAllVisits,
+          patients,
+          householdsMap,
+          scopeLabel: target.label,
+          periodLabel,
+          microarea: user.microarea || 'Geral',
+          fileSlug: target.slug,
+        });
+      } else if (categoryFilter === 'Domicílios') {
+        await exportHouseholdsWithHistoryToExcel({
+          households: filteredHouseholds,
+          householdResidentsMap,
+          allVisits: resolvedAllVisits,
+          householdsMap,
+          microarea: user.microarea || 'Geral',
+        });
+      } else {
+        await exportPatientsWithHistoryToExcel({
+          patients: filteredPatients,
+          allVisits: resolvedAllVisits,
+          householdsMap,
+          categoryLabel: categoryFilter,
+          microarea: user.microarea || 'Geral',
+        });
+      }
+
+      success('Planilha Excel gerada com visitas e histórico dos pacientes!');
+    } catch (err) {
+      console.error('Erro ao exportar para Excel:', err);
+      toastError('Erro ao gerar planilha Excel. Tente novamente.');
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   const generatePDF = async (monthlyMode?: MonthlyVisitScope | 'completo') => {
@@ -2045,16 +2134,36 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                 {monthlyVisitScope === 'domiciliados' && `PDF Domiciliados (${domiciliadoVisits.length})`}
               </button>
             )}
+            <button
+              onClick={() => handleExportExcel(monthlyVisitScope === 'todas' ? 'completo' : monthlyVisitScope)}
+              disabled={(visits.length === 0 && allVisits.length === 0) || fetchingVisits || exportingExcel}
+              className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 text-white rounded-xl font-bold shadow-md shadow-emerald-600/20 hover:bg-emerald-700 transition-all disabled:opacity-50 text-xs sm:text-sm cursor-pointer"
+              title="Exportar planilha Excel (.xlsx) com suas visitas e o histórico completo de visitas de cada paciente"
+            >
+              {exportingExcel ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+              {exportingExcel ? 'Gerando Excel...' : 'Exportar Excel'}
+            </button>
           </div>
         ) : (
-          <button 
-            onClick={() => generatePDF()}
-            disabled={categoryFilter === 'Domicílios' ? filteredHouseholds.length === 0 : filteredPatients.length === 0}
-            className="flex items-center gap-2 px-5 py-2.5 bg-teal-600 text-white rounded-xl font-bold shadow-md shadow-teal-600/20 hover:bg-teal-700 transition-all disabled:opacity-50 text-sm cursor-pointer"
-          >
-            <FileDown className="w-4 h-4" />
-            Gerar e Baixar PDF ({categoryFilter === 'Domicílios' ? filteredHouseholds.length : filteredPatients.length})
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button 
+              onClick={() => generatePDF()}
+              disabled={categoryFilter === 'Domicílios' ? filteredHouseholds.length === 0 : filteredPatients.length === 0}
+              className="flex items-center gap-2 px-5 py-2.5 bg-teal-600 text-white rounded-xl font-bold shadow-md shadow-teal-600/20 hover:bg-teal-700 transition-all disabled:opacity-50 text-sm cursor-pointer"
+            >
+              <FileDown className="w-4 h-4" />
+              Gerar e Baixar PDF ({categoryFilter === 'Domicílios' ? filteredHouseholds.length : filteredPatients.length})
+            </button>
+            <button
+              onClick={() => handleExportExcel()}
+              disabled={(categoryFilter === 'Domicílios' ? filteredHouseholds.length === 0 : filteredPatients.length === 0) || exportingExcel}
+              className="flex items-center gap-2 px-5 py-2.5 bg-emerald-600 text-white rounded-xl font-bold shadow-md shadow-emerald-600/20 hover:bg-emerald-700 transition-all disabled:opacity-50 text-sm cursor-pointer"
+              title="Exportar planilha Excel (.xlsx) com o cadastro e o histórico completo de visitas dos pacientes"
+            >
+              {exportingExcel ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+              {exportingExcel ? 'Gerando Excel...' : `Exportar Excel (${categoryFilter === 'Domicílios' ? filteredHouseholds.length : filteredPatients.length})`}
+            </button>
+          </div>
         )}
       </div>
 
@@ -2363,7 +2472,17 @@ export function Reports({ user, initialCategory = 'Geral' }: { user: any; initia
                                         ? 'Detalhamento Nominal - Visitas a Domiciliados'
                                         : 'Detalhamento Nominal das Visitas da Competência'}
                   </h3>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleExportExcel(monthlyVisitScope === 'todas' ? 'completo' : monthlyVisitScope)}
+                      disabled={(displayedMonthlyVisits.length === 0 && allVisits.length === 0) || fetchingVisits || exportingExcel}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-full transition-all disabled:opacity-50 cursor-pointer"
+                      title="Exportar esta lista em Excel junto com o histórico de visitas dos pacientes"
+                    >
+                      {exportingExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
+                      Excel desta lista
+                    </button>
                     {monthlyVisitScope !== 'todas' && (
                       <button
                         type="button"

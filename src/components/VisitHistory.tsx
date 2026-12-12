@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../lib/supabase';
+import { supabase, fetchTableWithFilters } from '../lib/supabase';
 import {
   History,
   Search,
@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   CalendarClock,
   CheckSquare,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from './Toast';
@@ -19,6 +20,7 @@ import { formatDate } from '../lib/dateUtils';
 import { queryClient } from '../lib/queryClient';
 import { syncAffectedPatientsAfterVisitDateChange } from '../lib/visitDateSync';
 import { getTemplateForType, isDefaultVisitTemplate } from '../constants/visitTemplates';
+import { exportMonthlyVisitsToExcel } from '../lib/excelExport';
 
 type PeriodKey = 'hoje' | '7d' | '30d' | '90d' | 'todos';
 
@@ -76,6 +78,7 @@ export function VisitHistory({ user }: { user: any }) {
   const [batchMatchingVisits, setBatchMatchingVisits] = useState<Array<{ id: string; patient_id: string; date: string }>>([]);
   const [batchCounting, setBatchCounting] = useState(false);
   const [batchSubmitting, setBatchSubmitting] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const fetchVisits = async () => {
     if (!user) {
@@ -344,6 +347,50 @@ export function VisitHistory({ user }: { user: any }) {
 
   const visitTypes = ['Todas', 'Rotina', 'Acompanhamento', 'Atualização de Cadastro', 'Visita Gestante', 'Busca Ativa', 'Urgência', 'Pós-Parto', 'Recém-Nascido'];
 
+  const handleExportExcel = async () => {
+    if (!user) return;
+    setExportingExcel(true);
+    try {
+      const [allPatients, allHouseholds, allUserVisits] = await Promise.all([
+        fetchTableWithFilters<any>('patients', user, {
+          orderBy: { column: 'name', ascending: true },
+        }),
+        fetchTableWithFilters<any>('households', user, {
+          select: 'id, address, number, complement, contact',
+        }),
+        period === 'todos' && !searchTerm && filterType === 'Todas'
+          ? Promise.resolve(visits)
+          : fetchTableWithFilters<any>('visits', user, {
+              select: '*, patients(id, name, cns, birth_date, gender, categories, clinical_data)',
+              orderBy: { column: 'date', ascending: false },
+            }),
+      ]);
+
+      const householdsMap: Record<string, any> = {};
+      (allHouseholds || []).forEach((h: any) => {
+        if (h?.id) householdsMap[h.id] = h;
+      });
+
+      await exportMonthlyVisitsToExcel({
+        filteredVisits,
+        allVisits: allUserVisits || visits,
+        patients: allPatients || [],
+        householdsMap,
+        scopeLabel: filterType === 'Todas' ? 'Visitas Filtradas' : filterType,
+        periodLabel: period,
+        microarea: user.microarea || 'Geral',
+        fileSlug: 'Historico_Visitas',
+      });
+
+      success('Planilha Excel exportada com visitas e histórico dos pacientes!');
+    } catch (err) {
+      console.error('Erro ao exportar histórico para Excel:', err);
+      toastError('Erro ao gerar planilha Excel.');
+    } finally {
+      setExportingExcel(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -398,19 +445,31 @@ export function VisitHistory({ user }: { user: any }) {
           />
         </div>
 
-        <button
-          type="button"
-          onClick={() => handleOpenBatchModal()}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-bold uppercase tracking-wider shadow-sm transition-all cursor-pointer shrink-0"
-        >
-          <CalendarClock className="w-4 h-4" />
-          Alterar Data de Visitas
-          {selectedVisitIds.length > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-black">
-              {selectedVisitIds.length}
-            </span>
-          )}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={loading || exportingExcel || (filteredVisits.length === 0 && visits.length === 0)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold uppercase tracking-wider shadow-sm transition-all cursor-pointer disabled:opacity-50"
+            title="Exportar visitas realizadas junto com o histórico de visitas de cada paciente em Excel (.xlsx)"
+          >
+            {exportingExcel ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+            {exportingExcel ? 'Gerando...' : 'Exportar Excel'}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleOpenBatchModal()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-bold uppercase tracking-wider shadow-sm transition-all cursor-pointer"
+          >
+            <CalendarClock className="w-4 h-4" />
+            Alterar Data de Visitas
+            {selectedVisitIds.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-black">
+                {selectedVisitIds.length}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       {selectedVisitIds.length > 0 && (
