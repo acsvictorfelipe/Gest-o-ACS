@@ -6,7 +6,6 @@ import {
   Baby, 
   Calendar, 
   Settings, 
-  Bell, 
   LogOut, 
   Menu,
   X,
@@ -28,14 +27,9 @@ import {
   WifiOff
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { isAdminRole, isGestorRole } from '../lib/roleUtils';
-import { getAgeInMonths, getPatientLastVisitAt } from '../lib/dateUtils';
 import { syncService } from '../lib/syncService';
 import { motion, AnimatePresence } from 'motion/react';
 import { AppUser } from '../types';
-
-import { useNotifications } from '../hooks/useNotifications';
-import { NotificationCenter } from './NotificationCenter';
 
 export function Layout({ 
   user, 
@@ -50,10 +44,8 @@ export function Layout({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [isNotificationsOpen, setIsNotificationsOpen] = React.useState(false);
   const [isSettingsMenuOpen, setIsSettingsMenuOpen] = React.useState(false);
   const settingsMenuRef = React.useRef<HTMLDivElement>(null);
-  const [patientsData, setPatientsData] = React.useState<any[]>([]);
   const [syncQueueLength, setSyncQueueLength] = React.useState(syncService.getQueueLength());
   const [isOnline, setIsOnline] = React.useState(syncService.isOnline());
   const [isSyncing, setIsSyncing] = React.useState(syncService.isSyncing());
@@ -91,55 +83,6 @@ export function Layout({
       window.removeEventListener('offline', handleConnectionChange);
     };
   }, []);
-
-  React.useEffect(() => {
-    const fetchPatients = async () => {
-      if (!user) return;
-      try {
-        let alertQuery = supabase.from('patients').select('*');
-        let visitsQuery = supabase.from('visits').select('patient_id, date');
-        if (isGestorRole(user.role)) {
-          alertQuery = alertQuery.eq('area_color', user.color);
-          visitsQuery = visitsQuery.eq('area_color', user.color);
-        } else if (!isAdminRole(user.role)) {
-          alertQuery = alertQuery.eq('agent_id', user.id);
-          visitsQuery = visitsQuery.eq('agent_id', user.id);
-        }
-
-        const [patientsRes, visitsRes] = await Promise.all([alertQuery, visitsQuery]);
-        if (patientsRes.data) {
-          const visitsMap: Record<string, string> = {};
-          if (visitsRes.data) {
-            visitsRes.data.forEach((v: any) => {
-              if (v.patient_id && v.date) {
-                const cleanDate = v.date.split('T')[0];
-                const current = visitsMap[v.patient_id];
-                if (!current || cleanDate > current) {
-                  visitsMap[v.patient_id] = cleanDate;
-                }
-              }
-            });
-          }
-
-          const reconciledPatients = patientsRes.data.map(p => {
-            const dbVisitMax = visitsMap[p.id] || null;
-            const currentLastVisit = p.last_visit_at ? p.last_visit_at.split('T')[0] : null;
-            if (dbVisitMax && (!currentLastVisit || dbVisitMax > currentLastVisit)) {
-              return { ...p, last_visit_at: dbVisitMax };
-            }
-            return p;
-          });
-
-          setPatientsData(reconciledPatients);
-        }
-      } catch (err) {
-        console.warn('Silent fallback for patients fetch in layout:', err);
-      }
-    };
-    fetchPatients();
-  }, [user, location.pathname]);
-
-  const { notifications, counts } = useNotifications(patientsData);
 
   const signOut = async () => {
     await supabase.auth.signOut();
@@ -220,22 +163,6 @@ export function Layout({
             )}
             <span className="text-[10px] hidden md:inline">{isSyncing ? 'Sincronizando...' : isOnline ? 'Online' : 'Offline'}</span>
           </div>
-
-          {/* Notifications Bell */}
-          <button
-            onClick={() => setIsNotificationsOpen(true)}
-            className="relative p-2 rounded-xl text-text-muted hover:text-teal-600 hover:bg-bg-primary transition-colors cursor-pointer"
-            title="Central de Notificações"
-          >
-            <Bell className="w-5 h-5" />
-            {counts.total > 0 && (
-              <span className={`absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full text-[8px] font-black text-white flex items-center justify-center border border-bg-secondary ${
-                counts.critical > 0 ? 'bg-red-500 animate-pulse' : counts.high > 0 ? 'bg-orange-500' : 'bg-amber-500'
-              }`}>
-                {counts.total > 99 ? '99+' : counts.total}
-              </span>
-            )}
-          </button>
 
           {/* Theme quick toggle */}
           <button
@@ -400,14 +327,6 @@ export function Layout({
           </div>
         </div>
       )}
-
-      {/* Central de Notificações Inteligente */}
-      <NotificationCenter
-        isOpen={isNotificationsOpen}
-        onClose={() => setIsNotificationsOpen(false)}
-        notifications={notifications}
-        counts={counts}
-      />
     </div>
   );
 }
