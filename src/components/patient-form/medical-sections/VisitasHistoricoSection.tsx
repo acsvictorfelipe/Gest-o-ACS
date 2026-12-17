@@ -6,6 +6,9 @@ import { queryClient } from '../../../lib/queryClient';
 import { syncAffectedPatientsAfterVisitDateChange } from '../../../lib/visitDateSync';
 import { useToast } from '../../Toast';
 import { getTemplateForType, isDefaultVisitTemplate } from '../../../constants/visitTemplates';
+import { TEMA_CORES } from '../../../constants/themeColors';
+import { Bloco } from '../../ui/Bloco';
+import { Campo, CAMPO_INPUT_CLASS } from '../../ui/Campo';
 import { 
   Calendar, 
   Trash2, 
@@ -508,53 +511,43 @@ export function VisitasHistoricoSection({
   const vacStats = getVaccineStats();
 
   return (
-    <section 
-      id="secao-visita"
-      className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-border dark:border-slate-800 shadow-sm space-y-6"
+    <Bloco
+      id="secao-historico-visitas"
+      titulo="Linha do Tempo Clínica"
+      subtitulo="Histórico clínico de cuidados e interações ordenadas"
+      cor={TEMA_CORES.principal}
+      icone={<History className="w-4 h-4" />}
+      colunas={1}
+      acaoHeader={
+        formData.categories.includes('Criança') ? (
+          <div className="flex bg-black/20 p-1 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setActiveTab('timeline')}
+              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === 'timeline'
+                  ? 'bg-white text-principal font-semibold'
+                  : 'text-white/85 hover:text-white'
+              }`}
+            >
+              Linha do Tempo
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('vacinas')}
+              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'vacinas'
+                  ? 'bg-white text-principal font-semibold'
+                  : 'text-white/85 hover:text-white'
+              }`}
+            >
+              <Syringe className="w-3.5 h-3.5" />
+              Vacinas ({vacStats.checked}/{vacStats.total})
+            </button>
+          </div>
+        ) : undefined
+      }
     >
-      {/* Cabeçalho */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
-            <History className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="text-base font-bold text-slate-800 dark:text-white uppercase tracking-tight">Linha do Tempo Clínica</h3>
-            <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">Histórico clínico de cuidados e interações ordenadas</p>
-          </div>
-        </div>
-
-        {/* Tab Switcher for Children (Timeline vs Vaccine Card) */}
-        <div className="flex items-center gap-2">
-          {formData.categories.includes('Criança') && (
-            <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setActiveTab('timeline')}
-                className={`px-3 py-1.5 rounded-md text-[10px] font-bold uppercase transition-all tracking-tight ${
-                  activeTab === 'timeline'
-                    ? 'bg-white dark:bg-slate-950 text-primary shadow-sm'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
-                }`}
-              >
-                Linha do Tempo
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('vacinas')}
-                className={`px-3 py-1.5 rounded-md text-[10px] font-bold uppercase transition-all tracking-tight flex items-center gap-1.5 ${
-                  activeTab === 'vacinas'
-                    ? 'bg-white dark:bg-slate-950 text-green-600 dark:text-green-400 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
-                }`}
-              >
-                <Syringe className="w-3 h-3" />
-                Vacinas ({vacStats.checked}/{vacStats.total})
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
 
       {activeTab === 'timeline' ? (
         <>
@@ -690,18 +683,16 @@ export function VisitasHistoricoSection({
                               </button>
                             </div>
                           </div>
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Data da Ocorrência</label>
+                          <Campo label="Data da Ocorrência">
                             <input
                               type="date"
                               value={editDate}
                               onChange={e => setEditDate(e.target.value)}
-                              className="bg-white dark:bg-slate-800 border border-border dark:border-slate-800 rounded px-2 py-1 text-xs font-bold w-full focus:ring-2 focus:ring-primary/20"
+                              className={CAMPO_INPUT_CLASS}
                             />
-                          </div>
+                          </Campo>
                           {(item.type === 'visita_local' || item.type === 'visita_db') && (
-                            <div className="space-y-1">
-                              <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Tipo de Visita</label>
+                            <Campo label="Tipo de Visita">
                               <select
                                 value={editType}
                                 onChange={e => {
@@ -712,7 +703,7 @@ export function VisitasHistoricoSection({
                                     setEditSummary(tmpl.defaultText);
                                   }
                                 }}
-                                className="bg-white dark:bg-slate-800 border border-border dark:border-slate-800 rounded px-2 py-1 text-xs font-semibold w-full focus:ring-2 focus:ring-primary/20 text-slate-800 dark:text-white"
+                                className={CAMPO_INPUT_CLASS}
                               >
                                 <optgroup label="Geral & Cadastro">
                                   <option value="Rotina">Rotina</option>
@@ -738,16 +729,16 @@ export function VisitasHistoricoSection({
                                   <option value="Busca Ativa">Busca Ativa</option>
                                 </optgroup>
                               </select>
-                            </div>
+                            </Campo>
                           )}
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Descrição Clínica</label>
+                          <Campo label="Descrição Clínica">
                             <textarea
                               value={editSummary}
                               onChange={e => setEditSummary(e.target.value)}
-                              className="bg-white dark:bg-slate-800 border border-border dark:border-slate-800 rounded p-2 text-xs font-medium w-full min-h-[60px] focus:ring-2 focus:ring-primary/20"
+                              rows={3}
+                              className={CAMPO_INPUT_CLASS}
                             />
-                          </div>
+                          </Campo>
                         </div>
                       ) : (
                         <>
@@ -926,6 +917,6 @@ export function VisitasHistoricoSection({
           </div>
         </div>
       )}
-    </section>
+    </Bloco>
   );
 }
